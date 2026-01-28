@@ -6,16 +6,20 @@ const {
     ButtonStyle, 
     EmbedBuilder, 
     StringSelectMenuBuilder,
+    ChannelSelectMenuBuilder,
+    RoleSelectMenuBuilder,
     ModalBuilder,
     TextInputBuilder,
     TextInputStyle,
     ChannelType,
+    PermissionFlagsBits,
+    SlashCommandBuilder,
     REST,
     Routes,
-    SlashCommandBuilder,
-    PermissionFlagsBits,
     ComponentType
 } = require('discord.js');
+const mercadopago = require('mercadopago');
+const qrcode = require('qrcode');
 const http = require('http');
 const { QuickDB } = require("quick.db");
 const db = new QuickDB();
@@ -23,7 +27,7 @@ require('dotenv').config();
 
 // Servidor HTTP para a Render
 http.createServer((req, res) => {
-    res.write("Bot VIP v12.3 Ultra Elite Online!");
+    res.write("Bot VIP v13.1 Black Edition Online!");
     res.end();
 }).listen(process.env.PORT || 3000);
 
@@ -37,7 +41,10 @@ const client = new Client({
     ]
 });
 
-const OWNER_ID = '1325794306870743085'; 
+// Inicialização do Mercado Pago (será configurado no /bot_config)
+let mp;
+
+const OWNER_ID = '1225647692458229860'; 
 
 // --- SLASH COMMANDS ---
 const commands = [
@@ -48,7 +55,7 @@ const commands = [
 ].map(c => c.toJSON());
 
 client.once('ready', async () => {
-    console.log(`🚀 v12.3 Ultra Elite logado como ${client.user.tag}`);
+    console.log(`🚀 v13.1 Black Edition logado como ${client.user.tag}`);
     const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
     try {
         await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
@@ -56,6 +63,10 @@ client.once('ready', async () => {
 });
 
 // --- HELPERS ---
+async function getBotConfig() {
+    return await db.get('bot_config') || { cor: '#5865F2', banner: '', pix: 'Não configurado', mp_token: null };
+}
+
 async function getSalesStats() {
     const sales = await db.get('sales_history') || [];
     const totalRevenue = sales.reduce((acc, sale) => acc + parseFloat(sale.price), 0);
@@ -121,7 +132,11 @@ async function showCouponManagementPanel(interaction) {
         new ButtonBuilder().setCustomId('btn_back_shop').setLabel('Voltar ao Painel de Vendas').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
     );
 
-	    return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+	        if (interaction.replied || interaction.deferred) {
+        return interaction.editReply({ embeds: [embed], components: [row, backButton] });
+    } else {
+        return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+    }
 	}
 
 async function showAdManagementPanel(interaction) {
@@ -154,10 +169,13 @@ async function showAdManagementPanel(interaction) {
         new ButtonBuilder().setCustomId('btn_back_shop').setLabel('Voltar ao Painel de Vendas').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
     );
 
-    return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+        if (interaction.replied || interaction.deferred) {
+        return interaction.editReply({ embeds: [embed], components: [row, backButton] });
+    } else {
+        return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+    }
 }
 
-async function getProduct(channelId) {
 async function getProduct(channelId) {
     const products = await db.get('products') || [];
     return products.find(p => p.channelId === channelId);
@@ -237,10 +255,11 @@ async function showStockManagementPanel(interaction) {
         new ButtonBuilder().setCustomId('btn_back_shop').setLabel('Voltar ao Painel de Vendas').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
     );
 
-    return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
-}
-async function getBotConfig() {
-    return await db.get('bot_config') || { cor: '#5865F2', banner: '', pix: 'Não configurado' };
+        if (interaction.replied || interaction.deferred) {
+        return interaction.editReply({ embeds: [embed], components: [row, backButton] });
+    } else {
+        return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+    }
 }
 
 async function getTicketChannelsConfig() {
@@ -251,107 +270,80 @@ async function getTicketChannelsConfig() {
         staff_role_id: null,
         hours: 'Não configurado.',
         inactivity_close: false,
-        ai_enabled: false,
-        ai_api_key: null
+        ai_enabled: false
     };
 }
 
-async function getTicketConfigEmbed(guild) {
+async function showTicketConfigPanel(interaction) {
     const config = await getBotConfig();
     const tCfg = await getTicketChannelsConfig();
 
-    const logChannel = tCfg.log_channel ? `#${guild.channels.cache.get(tCfg.log_channel)?.name || 'Canal Inválido'}` : 'Não Definido';
-    const reviewChannel = tCfg.review_channel ? `#${guild.channels.cache.get(tCfg.review_channel)?.name || 'Canal Inválido'}` : 'Não Definido';
-    const category = tCfg.category_id ? `#${guild.channels.cache.get(tCfg.category_id)?.name || 'Categoria Inválida'}` : 'Não Definido';
-    const staffRole = tCfg.staff_role_id ? `@${guild.roles.cache.get(tCfg.staff_role_id)?.name || 'Cargo Inválido'}` : 'Não Definido';
+    const logChannel = tCfg.log_channel ? `#${interaction.guild.channels.cache.get(tCfg.log_channel)?.name || 'Canal Inválido'}` : 'Não Definido';
+    const reviewChannel = tCfg.review_channel ? `#${interaction.guild.channels.cache.get(tCfg.review_channel)?.name || 'Canal Inválido'}` : 'Não Definido';
+    const category = tCfg.category_id ? interaction.guild.channels.cache.get(tCfg.category_id)?.name || 'Categoria Inválida' : 'Não Definida';
+    const staffRole = tCfg.staff_role_id ? interaction.guild.roles.cache.get(tCfg.staff_role_id)?.name || 'Cargo Inválido' : 'Não Definido';
+    const hours = tCfg.hours;
     const inactivity = tCfg.inactivity_close ? 'Ativado' : 'Desativado';
-    const aiStatus = tCfg.ai_enabled ? 'Ativada' : 'Desativada';
+    const ai = tCfg.ai_enabled ? 'Ativado' : 'Desativado';
 
     const embed = new EmbedBuilder()
-        .setTitle('Configuração de Canais')
-        .setDescription('Selecione uma das opções abaixo para configurar os canais.')
+        .setTitle('🎫 PAINEL DE CONFIGURAÇÃO DE TICKETS')
+        .setDescription('Use o menu abaixo para configurar cada item do seu sistema de tickets.')
         .setColor(config.cor)
         .addFields(
-            { name: 'Canal de Logs', value: `**${logChannel}**`, inline: true },
-            { name: 'Canal de Avaliação', value: `**${reviewChannel}**`, inline: true },
-            { name: 'Categoria Padrão Ticket', value: `**${category}**`, inline: true },
-            { name: 'Cargo Staff', value: `**${staffRole}**`, inline: true },
-            { name: 'Horário de Atendimento', value: `**${tCfg.hours}**`, inline: true },
-            { name: 'Fechar por Inatividade', value: `**${inactivity}**`, inline: true },
-            { name: 'Tipo de Ticket', value: '**Ticket em Canais**', inline: true },
-            { name: 'IA de Atendimento', value: `**${aiStatus}**\n${tCfg.ai_enabled ? '' : '⚠️ Sem API Key'}`, inline: true }
+            { name: 'Canal de Logs', value: logChannel, inline: true },
+            { name: 'Canal de Avaliação', value: reviewChannel, inline: true },
+            { name: 'Categoria Padrão', value: category, inline: true },
+            { name: 'Cargo Staff', value: staffRole, inline: true },
+            { name: 'Horário de Atendimento', value: hours, inline: true },
+            { name: 'Fechar por Inatividade', value: inactivity, inline: true },
+            { name: 'IA de Atendimento', value: ai, inline: true }
         );
 
     const selectMenu = new StringSelectMenuBuilder()
         .setCustomId('select_cfg_ticket')
-        .setPlaceholder('Selecione uma opção para configurar...')
-        .addOptions([
-            { label: 'Canal de Logs', value: 'cfg_log_channel', emoji: '📝' },
-            { label: 'Canal de Avaliação', value: 'cfg_review_channel', emoji: '⭐' },
-            { label: 'Categoria Padrão', value: 'cfg_category', emoji: '📁' },
-            { label: 'Cargo Staff', value: 'cfg_staff_role', emoji: '🧑‍💼' },
-            { label: 'Horário de Atendimento', value: 'cfg_hours', emoji: '⏰' },
-            { label: 'Fechar por Inatividade', value: 'cfg_inactivity', emoji: '⏱️' },
-            { label: 'IA de Atendimento', value: 'cfg_ai', emoji: '🤖' }
-        ]);
+        .setPlaceholder('Selecione uma opção para configurar...');
+
+    selectMenu.addOptions(
+        { label: 'Canal de Logs', value: 'cfg_log_channel', emoji: '📝' },
+        { label: 'Canal de Avaliação', value: 'cfg_review_channel', emoji: '⭐' },
+        { label: 'Categoria Padrão', value: 'cfg_category_id', emoji: '📁' },
+        { label: 'Cargo Staff', value: 'cfg_staff_role_id', emoji: '🛡️' },
+        { label: 'Horário de Atendimento', value: 'cfg_hours', emoji: '⏰' },
+        { label: 'Fechar por Inatividade', value: 'cfg_inactivity_close', emoji: '⏱️' },
+        { label: 'IA de Atendimento', value: 'cfg_ai_enabled', emoji: '🤖' }
+    );
 
     const row = new ActionRowBuilder().addComponents(selectMenu);
-
-    return { embeds: [embed], components: [row] };
-}
-
-async function showTicketConfigPanel(interaction) {
-    const panel = await getTicketConfigEmbed(interaction.guild);
+    
     const backButton = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_back_config').setLabel('Voltar').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
     );
-    return interaction.reply({ ...panel, components: [...panel.components, backButton], ephemeral: true });
+
+        if (interaction.replied || interaction.deferred) {
+        return interaction.editReply({ embeds: [embed], components: [row, backButton] });
+    } else {
+        return interaction.reply({ embeds: [embed], components: [row, backButton], ephemeral: true });
+    }
 }
 
-// --- INTERACTION HANDLER ---
-	client.on('interactionCreate', async (interaction) => {
-	    // Checa e envia anúncios agendados
-	    const now = new Date();
-	    const currentHour = now.getHours();
-	    const currentMinute = now.getMinutes();
-	    const today = now.toDateString();
+client.on('interactionCreate', async interaction => {
+    if (!interaction.isCommand() && !interaction.isButton() && !interaction.isStringSelectMenu() && !interaction.isModalSubmit()) return;
 
-	    const scheduledAds = await db.get('scheduled_ads') || [];
-	    
-	    for (let i = 0; i < scheduledAds.length; i++) {
-	        const ad = scheduledAds[i];
-	        const lastSentDate = new Date(ad.lastSent).toDateString();
-
-	        if (ad.hour === currentHour && ad.minute === currentMinute && lastSentDate !== today) {
-	            const channel = client.channels.cache.get(ad.channelId);
-	            if (channel) {
-	                const embed = new EmbedBuilder()
-	                    .setTitle('📢 NOVO ANÚNCIO!')
-	                    .setDescription(ad.message)
-	                    .setColor('#FF0000'); // Cor de destaque para anúncios
-	                
-	                await channel.send({ embeds: [embed] });
-	                
-	                // Atualiza o lastSent para evitar spam no mesmo dia
-	                ad.lastSent = Date.now();
-	                await db.set('scheduled_ads', scheduledAds);
-	            }
-	        }
-	    }
-
-	    // Continua com o handler de interações
-	    const config = await getBotConfig();
     const config = await getBotConfig();
+    const guild = interaction.guild;
 
-    if (interaction.isChatInputCommand()) {
+    // Inicializa o Mercado Pago se o token estiver configurado
+    if (config.mp_token && !mp) {
+        mp = new mercadopago.MercadoPagoConfig({ accessToken: config.mp_token });
+    }
+
+    if (interaction.isCommand()) {
         if (interaction.commandName === 'bot_config') {
-            if (interaction.user.id !== OWNER_ID) return interaction.reply({ content: '❌ Acesso restrito.', ephemeral: true });
-            
             const embed = new EmbedBuilder()
                 .setTitle('⚙️ CENTRAL DE CONTROLE')
-                .setDescription('Clique nos botões abaixo para configurar o bot via janelas (Modais).')
+                .setDescription('Selecione uma opção para configurar o bot.')
                 .setColor(config.cor);
-            if (config.banner) embed.setImage(config.banner);
 
             const row = new ActionRowBuilder().addComponents(
                 new ButtonBuilder().setCustomId('btn_cfg_global').setLabel('Config Global').setEmoji('🌍').setStyle(ButtonStyle.Primary),
@@ -362,492 +354,466 @@ async function showTicketConfigPanel(interaction) {
             return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
         }
 
-	        if (interaction.commandName === 'criar_produto') {
-	            const modal = new ModalBuilder().setCustomId('modal_produto').setTitle('🛒 Criar Novo Produto');
-	            modal.addComponents(
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_nome').setLabel('Nome do Produto').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_preco').setLabel('Preço (Ex: 10.00)').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_desc').setLabel('Descrição').setStyle(TextInputStyle.Paragraph).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_img').setLabel('URL da Imagem (Opcional)').setStyle(TextInputInputStyle.Short).setRequired(false)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_canal').setLabel('ID do Canal').setStyle(TextInputStyle.Short).setRequired(true))
-	            );
-	            await interaction.showModal(modal);
-	        }
-
         if (interaction.commandName === 'setup_ticket') {
-            // O setup_ticket agora só envia o painel de abertura de ticket, não o de configuração.
-            // A configuração é feita pelo /bot_config -> Config Ticket.
-            const canal = interaction.options.getChannel('canal');
-            
-            const tCfg = await db.get('ticket_config') || { titulo: 'Suporte', desc: 'Abra um ticket', cor: config.cor, tipo: 'button', opcoes: 'Dúvidas,Reembolso' };
-            const channelConfig = await getTicketChannelsConfig();
-            // Adiciona a categoria de ticket configurada ao tCfg para uso no setup_ticket
-            tCfg.categoria = channelConfig.category_id;
-            
-            const embed = new EmbedBuilder().setTitle(tCfg.titulo).setDescription(tCfg.desc).setColor(tCfg.cor);
-            if (tCfg.banner) embed.setImage(tCfg.banner);
+            const channel = interaction.options.getChannel('canal');
+            const tCfg = await getTicketChannelsConfig();
 
-            const opcoes = tCfg.opcoes.split(',').map(o => o.trim());
-            const row = new ActionRowBuilder();
-
-            if (tCfg.tipo === 'button') {
-                opcoes.forEach((opt, i) => {
-                    row.addComponents(new ButtonBuilder().setCustomId(`tkt_open_${i}`).setLabel(opt).setStyle(ButtonStyle.Primary));
-                });
-            } else {
-                const select = new StringSelectMenuBuilder().setCustomId('tkt_select').setPlaceholder('Selecione o motivo do suporte...');
-                opcoes.forEach((opt, i) => {
-                    select.addOptions({ label: opt, value: `tkt_open_${i}` });
-                });
-                row.addComponents(select);
+            if (!tCfg.category_id || !tCfg.staff_role_id) {
+                return interaction.reply({ content: '❌ Configure a Categoria Padrão e o Cargo Staff no painel de tickets antes de enviar o painel.', ephemeral: true });
             }
 
-            await canal.send({ embeds: [embed], components: [row] });
-            return interaction.reply({ content: '✅ Painel de ticket enviado!', ephemeral: true });
+            const embed = new EmbedBuilder()
+                .setTitle('🎫 SUPORTE CLONER VIP')
+                .setDescription('Clique no botão abaixo para abrir um ticket de suporte.')
+                .setColor(config.cor);
+
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_open_ticket').setLabel('Abrir Ticket').setEmoji('🎫').setStyle(ButtonStyle.Success)
+            );
+
+            await channel.send({ embeds: [embed], components: [row] });
+            return interaction.reply({ content: `✅ Painel de tickets enviado para ${channel}!`, ephemeral: true });
         }
     }
 
     // --- MODAL SUBMITS ---
-    if (interaction.isModalSubmit()) {
+    if (interaction.isModalSubmit() || interaction.isChannelSelectMenu() || interaction.isRoleSelectMenu() || interaction.isStringSelectMenu()) {
         if (interaction.customId === 'btn_cfg_global') {
             const pix = interaction.fields.getTextInputValue('g_pix');
             const cor = interaction.fields.getTextInputValue('g_cor');
             const banner = interaction.fields.getTextInputValue('g_banner');
-            await db.set('bot_config', { pix, cor: cor || config.cor, banner });
+            const mp_token = interaction.fields.getTextInputValue('g_mp_token');
+            
+            await db.set('bot_config', { pix, cor: cor || config.cor, banner, mp_token });
+
+            // Re-inicializa o Mercado Pago com o novo token
+            if (mp_token) {
+                mp = new mercadopago.MercadoPagoConfig({ accessToken: mp_token });
+            } else {
+                mp = null;
+            }
+
             return interaction.reply({ content: '✅ Configurações globais salvas!', ephemeral: true });
         }
 
         // --- TICKET CONFIG MODAL SUBMITS ---
-        if (interaction.customId.startsWith('modal_cfg_')) {
-            const key = interaction.customId.replace('modal_cfg_', 'cfg_');
-            const tCfg = await getTicketChannelsConfig();
-            let newValue;
-            let successMessage = '✅ Configuração salva com sucesso!';
+        
 
-            switch (key) {
-                case 'cfg_log_channel':
-                case 'cfg_review_channel':
-                case 'cfg_category':
-                case 'cfg_staff_role':
-                    newValue = interaction.fields.getTextInputValue('input_id');
-                    // Basic ID validation (optional, but good practice)
-                    if (!/^\d{17,19}$/.test(newValue)) {
-                        return interaction.reply({ content: '❌ ID inválido. Certifique-se de que é um ID de canal, categoria ou cargo válido.', ephemeral: true });
-                    }
-                    if (key === 'cfg_category') {
-                        tCfg.category_id = newValue;
-                    } else if (key === 'cfg_staff_role') {
-                        tCfg.staff_role_id = newValue;
-                    } else if (key === 'cfg_log_channel') {
-                        tCfg.log_channel = newValue;
-                    } else if (key === 'cfg_review_channel') {
-                        tCfg.review_channel = newValue;
-                    }
-                    break;
-                case 'cfg_hours':
-                    newValue = interaction.fields.getTextInputValue('input_hours');
-                    tCfg.hours = newValue;
-                    break;
-                case 'cfg_inactivity':
-                    newValue = interaction.fields.getTextInputValue('input_toggle').toUpperCase();
-                    tCfg.inactivity_close = newValue === 'A';
-                    successMessage = `✅ Fechar por Inatividade ${tCfg.inactivity_close ? 'ativado' : 'desativado'}!`;
-                    break;
-                case 'cfg_ai':
-                    const toggle = interaction.fields.getTextInputValue('input_toggle').toUpperCase();
-                    const apiKey = interaction.fields.getTextInputValue('input_api_key');
-                    tCfg.ai_enabled = toggle === 'A';
-                    tCfg.ai_api_key = apiKey;
-                    successMessage = `✅ IA de Atendimento ${tCfg.ai_enabled ? 'ativada' : 'desativada'}!`;
-                    break;
-                default:
-                    return interaction.reply({ content: '❌ Erro interno de configuração.', ephemeral: true });
-            }
-
-            await db.set('ticket_channels_config', tCfg);
+        if (interaction.customId === 'modal_stock_add') {
+            const productId = interaction.fields.getTextInputValue('product_id');
+            const items = interaction.fields.getTextInputValue('items').split('\n').filter(i => i.trim() !== '');
             
-            // Solução: Enviar a mensagem de sucesso e pedir para reabrir.
-            return interaction.reply({ content: successMessage, ephemeral: true });
+            const product = await getProduct(productId);
+            if (!product) return interaction.reply({ content: '❌ Produto não encontrado.', ephemeral: true });
+
+            product.stock.push(...items);
+            await saveProduct(product);
+
+            return interaction.reply({ content: `✅ ${items.length} itens adicionados ao estoque de **${product.name}**. Total: ${product.stock.length}`, ephemeral: true });
         }
 
-	        if (interaction.customId === 'modal_produto') {
-	            const nome = interaction.fields.getTextInputValue('p_nome');
-	            const preco = interaction.fields.getTextInputValue('p_preco');
-	            const desc = interaction.fields.getTextInputValue('p_desc');
-	            const img = interaction.fields.getTextInputValue('p_img');
-	            const canalId = interaction.fields.getTextInputValue('p_canal');
-	
-	            const canal = await interaction.guild.channels.fetch(canalId).catch(() => null);
-	            if (!canal) return interaction.reply({ content: '❌ Canal inválido!', ephemeral: true });
-	
-	            // Salva o produto no banco de dados com estoque vazio
-	            const newProduct = {
-	                id: Date.now().toString(),
-	                name: nome,
-	                price: preco,
-	                description: desc,
-	                image: img,
-	                channelId: canalId,
-	                stock: [] // Estoque inicial vazio
-	            };
-	            await saveProduct(newProduct);
-	
-	            const embed = new EmbedBuilder().setTitle(nome).setDescription(`${desc}\n\n**Valor:** R$ ${preco}`).setColor(config.cor);
-	            if (img) embed.setImage(img);
-	
-	            const row = new ActionRowBuilder().addComponents(
-	                new ButtonBuilder().setCustomId(`buy_${newProduct.id}`).setLabel('Comprar').setStyle(ButtonStyle.Success).setEmoji('🛒')
-	            );
-	
-	            await canal.send({ embeds: [embed], components: [row] });
-	            return interaction.reply({ content: '✅ Produto criado e enviado! Lembre-se de adicionar estoque.', ephemeral: true });
-	        }
+        if (interaction.customId === 'modal_coupon_create') {
+            const code = interaction.fields.getTextInputValue('coupon_code').toUpperCase();
+            const discount = parseInt(interaction.fields.getTextInputValue('coupon_discount'));
+            const limit = parseInt(interaction.fields.getTextInputValue('coupon_limit'));
 
-	        if (interaction.customId === 'modal_create_coupon') {
-	            const code = interaction.fields.getTextInputValue('coupon_code').toUpperCase();
-	            const discount = parseFloat(interaction.fields.getTextInputValue('coupon_discount'));
-	            const limit = parseInt(interaction.fields.getTextInputValue('coupon_limit'));
+            if (isNaN(discount) || discount < 1 || discount > 100) {
+                return interaction.reply({ content: '❌ O desconto deve ser um número entre 1 e 100.', ephemeral: true });
+            }
+            if (isNaN(limit) || limit < 0) {
+                return interaction.reply({ content: '❌ O limite de usos deve ser um número positivo (0 para ilimitado).', ephemeral: true });
+            }
 
-	            if (isNaN(discount) || discount <= 0 || discount > 100) {
-	                return interaction.reply({ content: '❌ Desconto inválido. Use um número entre 1 e 100.', ephemeral: true });
-	            }
-	            if (isNaN(limit) || limit < 0) {
-	                return interaction.reply({ content: '❌ Limite de uso inválido. Use um número inteiro positivo.', ephemeral: true });
-	            }
+            const coupons = await db.get('coupons') || [];
+            if (coupons.find(c => c.code === code)) {
+                return interaction.reply({ content: '❌ Já existe um cupom com este código.', ephemeral: true });
+            }
 
-	            const newCoupon = {
-	                code: code,
-	                discount: discount,
-	                limit: limit,
-	                uses: 0
-	            };
+            coupons.push({ code, discount, limit, uses: 0 });
+            await db.set('coupons', coupons);
 
-	            await db.push('coupons', newCoupon);
-	            return interaction.reply({ content: `✅ Cupom **${code}** criado com ${discount}% de desconto e limite de ${limit === 0 ? 'usos ilimitados' : limit + ' usos'}.`, ephemeral: true });
-	        }
-	
-	        if (interaction.customId.startsWith('modal_stock_')) {
-	            const productId = interaction.customId.replace('modal_stock_', '');
-	            const stockItems = interaction.fields.getTextInputValue('stock_items');
-	            const product = await getProduct(productId);
-	
-	            if (!product) return interaction.reply({ content: '❌ Produto não encontrado.', ephemeral: true });
-	
-	            // Adiciona os novos itens ao estoque, separando por linha
-	            const newItems = stockItems.split('\n').filter(item => item.trim() !== '');
-	            product.stock.push(...newItems);
-	            
-	            await saveProduct(product);
-	
-	            return interaction.reply({ content: `✅ ${newItems.length} itens adicionados ao estoque de **${product.name}**. Total em estoque: ${product.stock.length}`, ephemeral: true });
-	        }
+            return interaction.reply({ content: `✅ Cupom **${code}** criado com **${discount}%** de desconto e **${limit === 0 ? 'usos ilimitados' : limit + ' usos'}**.`, ephemeral: true });
+        }
 
-	        if (interaction.customId === 'modal_create_ad') {
-	            const channelId = interaction.fields.getTextInputValue('ad_channel');
-	            const message = interaction.fields.getTextInputValue('ad_message');
-	            const time = interaction.fields.getTextInputValue('ad_time'); // Ex: 14:30
+        if (interaction.customId === 'modal_ad_create') {
+            const time = interaction.fields.getTextInputValue('ad_time');
+            const channelId = interaction.fields.getTextInputValue('ad_channel');
+            const message = interaction.fields.getTextInputValue('ad_message');
 
-	            const [hour, minute] = time.split(':').map(Number);
+            const [hour, minute] = time.split(':').map(Number);
 
-	            if (isNaN(hour) || isNaN(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-	                return interaction.reply({ content: '❌ Horário inválido. Use o formato HH:MM (Ex: 14:30).', ephemeral: true });
-	            }
+            if (isNaN(hour) || isNaN(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+                return interaction.reply({ content: '❌ Formato de hora inválido. Use HH:MM (ex: 14:30).', ephemeral: true });
+            }
 
-	            const newAd = {
-	                channelId: channelId,
-	                message: message,
-	                hour: hour,
-	                minute: minute,
-	                lastSent: 0
-	            };
+            const channel = guild.channels.cache.get(channelId);
+            if (!channel) {
+                return interaction.reply({ content: '❌ Canal não encontrado.', ephemeral: true });
+            }
 
-	            await db.push('scheduled_ads', newAd);
-	            return interaction.reply({ content: `✅ Anúncio agendado para ser enviado diariamente às **${time}** no canal com ID **${channelId}**.`, ephemeral: true });
-	        }
+            const newAd = {
+                hour,
+                minute,
+                channelId,
+                message,
+                lastSent: 0
+            };
+
+            await db.push('scheduled_ads', newAd);
+            return interaction.reply({ content: `✅ Anúncio agendado para ser enviado diariamente às **${time}** no canal com ID **${channelId}**.`, ephemeral: true });
+        }
     }
 
     // --- BUTTON/SELECT CLICKS ---
     if (interaction.isButton() || interaction.isStringSelectMenu()) {
         const customId = interaction.isStringSelectMenu() ? interaction.values[0] : interaction.customId;
 
+        if (customId === 'btn_back_config') {
+            const embed = new EmbedBuilder()
+                .setTitle('⚙️ CENTRAL DE CONTROLE')
+                .setDescription('Selecione uma opção para configurar o bot.')
+                .setColor(config.cor);
+
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_cfg_global').setLabel('Config Global').setEmoji('🌍').setStyle(ButtonStyle.Primary),
+                new ButtonBuilder().setCustomId('btn_cfg_ticket').setLabel('Config Ticket').setEmoji('🎫').setStyle(ButtonStyle.Primary),
+                new ButtonBuilder().setCustomId('btn_cfg_shop').setLabel('Loja').setEmoji('🛒').setStyle(ButtonStyle.Primary)
+            );
+
+            return interaction.update({ embeds: [embed], components: [row] });
+        }
+
         if (customId === 'btn_cfg_global') {
             const modal = new ModalBuilder().setCustomId('btn_cfg_global').setTitle('🌍 Configuração Global');
             modal.addComponents(
                 new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('g_pix').setLabel('Chave PIX').setStyle(TextInputStyle.Short).setValue(config.pix).setRequired(true)),
                 new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('g_cor').setLabel('Cor Hex (ex: #ff0000)').setStyle(TextInputStyle.Short).setValue(config.cor).setRequired(true)),
-                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('g_banner').setLabel('URL do Banner Global').setStyle(TextInputStyle.Short).setValue(config.banner || '').setRequired(false))
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('g_banner').setLabel('URL do Banner Global').setStyle(TextInputStyle.Short).setValue(config.banner || '').setRequired(false)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('g_mp_token').setLabel('Mercado Pago Access Token').setStyle(TextInputStyle.Short).setValue(config.mp_token || '').setRequired(false))
             );
             await interaction.showModal(modal);
         }
 
-	        if (customId === 'btn_cfg_ticket') {
-	            return showTicketConfigPanel(interaction);
-	        }
-
-	        if (customId === 'btn_cfg_shop') {
-	            return showShopConfigPanel(interaction);
-	        }
-	
-	        if (customId === 'btn_back_config') {
-	            // Re-show the main config panel
-	            const embed = new EmbedBuilder()
-	                .setTitle('⚙️ CENTRAL DE CONTROLE')
-	                .setDescription('Clique nos botões abaixo para configurar o bot via janelas (Modais).')
-	                .setColor(config.cor);
-	            if (config.banner) embed.setImage(config.banner);
-	
-	            const row = new ActionRowBuilder().addComponents(
-	                new ButtonBuilder().setCustomId('btn_cfg_global').setLabel('Config Global').setEmoji('🌍').setStyle(ButtonStyle.Primary),
-	                new ButtonBuilder().setCustomId('btn_cfg_ticket').setLabel('Config Ticket').setEmoji('🎫').setStyle(ButtonStyle.Primary),
-	                new ButtonBuilder().setCustomId('btn_cfg_shop').setLabel('Loja').setEmoji('🛒').setStyle(ButtonStyle.Primary)
-	            );
-	
-	            return interaction.update({ embeds: [embed], components: [row] });
-	        }
-
-	        if (customId === 'btn_back_shop') {
-	            return showShopConfigPanel(interaction);
-	        }
-
-	        if (customId === 'shop_manage_coupons') {
-	            return showCouponManagementPanel(interaction);
-	        }
-
-	        if (customId === 'shop_manage_ads') {
-	            return showAdManagementPanel(interaction);
-	        }
-
-	        if (customId === 'shop_show_stats') {
-	            return showStatsPanel(interaction);
-	        }
-
-	        if (customId === 'shop_create_ad') {
-	            const modal = new ModalBuilder().setCustomId('modal_create_ad').setTitle('📢 Criar Novo Anúncio');
-	            modal.addComponents(
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_channel').setLabel('ID do Canal de Destino').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_message').setLabel('Mensagem do Anúncio').setStyle(TextInputStyle.Paragraph).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_time').setLabel('Horário de Envio (Ex: 14:30)').setStyle(TextInputStyle.Short).setRequired(true))
-	            );
-	            await interaction.showModal(modal);
-	        }
-
-	        if (customId === 'shop_create_coupon') {
-	            const modal = new ModalBuilder().setCustomId('modal_create_coupon').setTitle('🎁 Criar Novo Cupom');
-	            modal.addComponents(
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_code').setLabel('Código do Cupom (Ex: BLACK10)').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_discount').setLabel('Desconto (%)').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_limit').setLabel('Limite de Usos (0 para ilimitado)').setStyle(TextInputStyle.Short).setRequired(true))
-	            );
-	            await interaction.showModal(modal);
-	        }
-
-	        if (customId === 'shop_create_product') {
-	            // Reusa o modal do comando /criar_produto
-	            const modal = new ModalBuilder().setCustomId('modal_produto').setTitle('🛒 Criar Novo Produto');
-	            modal.addComponents(
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_nome').setLabel('Nome do Produto').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_preco').setLabel('Preço (Ex: 10.00)').setStyle(TextInputStyle.Short).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_desc').setLabel('Descrição').setStyle(TextInputStyle.Paragraph).setRequired(true)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_img').setLabel('URL da Imagem (Opcional)').setStyle(TextInputStyle.Short).setRequired(false)),
-	                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('p_canal').setLabel('ID do Canal').setStyle(TextInputStyle.Short).setRequired(true))
-	            );
-	            await interaction.showModal(modal);
-	        }
-
-	        if (customId === 'shop_manage_stock') {
-	            return showStockManagementPanel(interaction);
-	        }
-
-	        if (customId.startsWith('select_stock_product')) {
-	            const productId = interaction.values[0];
-	            const product = await getProduct(productId);
-	            
-	            const modal = new ModalBuilder().setCustomId(`modal_stock_${productId}`).setTitle(`📦 Estoque: ${product.name}`);
-	            modal.addComponents(
-	                new ActionRowBuilder().addComponents(
-	                    new TextInputBuilder()
-	                        .setCustomId('stock_items')
-	                        .setLabel(`Adicionar Itens (1 por linha). Estoque atual: ${product.stock.length}`)
-	                        .setStyle(TextInputStyle.Paragraph)
-	                        .setPlaceholder('Ex: chave-de-licenca-1\nchave-de-licenca-2\n...')
-	                        .setRequired(true)
-	                )
-	            );
-	            await interaction.showModal(modal);
-	        }
-
-        if (interaction.isStringSelectMenu() && interaction.customId === 'select_cfg_ticket') {
-            const selected = interaction.values[0];
+                // Handler para salvar configurações de ticket (Modal ou Select Menu)
+                // Handler para salvar configurações de ticket (Modal ou Select Menu)
+        if (interaction.customId.startsWith('modal_cfg_') || interaction.customId.startsWith('select_')) {
+            const key = interaction.customId.replace('modal_cfg_', '').replace('select_', '');
             const tCfg = await getTicketChannelsConfig();
-            let modal;
+            let newValue;
 
-            switch (selected) {
-                case 'cfg_log_channel':
-                case 'cfg_review_channel':
-                case 'cfg_category':
-                    const key = selected.replace('cfg_', '');
-                    modal = new ModalBuilder().setCustomId(`modal_${selected}`).setTitle('Configurar Canal/Categoria');
-                    modal.addComponents(
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_id')
-                                .setLabel('ID do Canal/Categoria')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg[`${key}_id`] || tCfg[key] || '')
-                                .setRequired(true)
-                        )
-                    );
-                    await interaction.showModal(modal);
-                    break;
-                case 'cfg_staff_role':
-                    modal = new ModalBuilder().setCustomId(`modal_${selected}`).setTitle('Configurar Cargo Staff');
-                    modal.addComponents(
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_id')
-                                .setLabel('ID do Cargo')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg.staff_role_id || '')
-                                .setRequired(true)
-                        )
-                    );
-                    await interaction.showModal(modal);
-                    break;
-                case 'cfg_hours':
-                    modal = new ModalBuilder().setCustomId(`modal_${selected}`).setTitle('Configurar Horário de Atendimento');
-                    modal.addComponents(
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_hours')
-                                .setLabel('Horário (Ex: 9h às 18h)')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg.hours === 'Não configurado.' ? '' : tCfg.hours)
-                                .setRequired(true)
-                        )
-                    );
-                    await interaction.showModal(modal);
-                    break;
-                case 'cfg_inactivity':
-                    modal = new ModalBuilder().setCustomId(`modal_${selected}`).setTitle('Fechar por Inatividade');
-                    modal.addComponents(
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_toggle')
-                                .setLabel('Ativar ou Desativar (A/D)')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg.inactivity_close ? 'A' : 'D')
-                                .setRequired(true)
-                        )
-                    );
-                    await interaction.showModal(modal);
-                    break;
-                case 'cfg_ai':
-                    modal = new ModalBuilder().setCustomId(`modal_${selected}`).setTitle('IA de Atendimento');
-                    modal.addComponents(
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_api_key')
-                                .setLabel('API Key da IA (Opcional)')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg.ai_api_key || '')
-                                .setRequired(false)
-                        ),
-                        new ActionRowBuilder().addComponents(
-                            new TextInputBuilder()
-                                .setCustomId('input_toggle')
-                                .setLabel('Ativar ou Desativar (A/D)')
-                                .setStyle(TextInputStyle.Short)
-                                .setValue(tCfg.ai_enabled ? 'A' : 'D')
-                                .setRequired(true)
-                        )
-                    );
-                    await interaction.showModal(modal);
-                    break;
+            if (interaction.isChannelSelectMenu() || interaction.isRoleSelectMenu()) {
+                newValue = interaction.values[0];
+            } else if (interaction.isModalSubmit()) { // é modal
+                if (key === 'hours') {
+                    newValue = interaction.fields.getTextInputValue('input_hours');
+                } else if (key === 'inactivity_close') {
+                    const input = interaction.fields.getTextInputValue('input_inactivity').toLowerCase();
+                    newValue = input === 'a' || input === 'ativar';
+                } else if (key === 'ai_enabled') {
+                    const input = interaction.fields.getTextInputValue('input_ai').toLowerCase();
+                    newValue = input === 'a' || input === 'ativar';
+                }
+            } else {
+                // Se for o StringSelectMenu principal, apenas mostra o painel
+                return;
             }
-            return;
+
+            tCfg[key.replace('_id', '_id')] = newValue; // Garante que a chave do DB esteja correta
+            await db.set('ticket_channels_config', tCfg);
+
+            await interaction.deferUpdate();
+            return showTicketConfigPanel(interaction);
         }
 
-        if (customId.startsWith('tkt_open_')) {
-            const tCfg = await db.get('ticket_config');
-            const category = interaction.guild.channels.cache.get(tCfg.categoria);
-            
-            const channel = await interaction.guild.channels.create({
+        if (customId === 'btn_cfg_ticket') {
+            return showTicketConfigPanel(interaction);
+        }
+
+        if (customId.startsWith('cfg_')) {
+            const key = customId.replace('cfg_', '');
+
+            // Mostra o menu de seleção apropriado em vez de um modal para IDs
+            if (key === 'log_channel' || key === 'review_channel') {
+                const selectMenu = new ChannelSelectMenuBuilder().setCustomId(`select_` + key).setPlaceholder(`Selecione o canal de ${key.replace('_channel', '')}`).setChannelTypes([ChannelType.GuildText]);
+                return interaction.update({ components: [new ActionRowBuilder().addComponents(selectMenu)] });
+            } else if (key === 'category_id') {
+                const selectMenu = new ChannelSelectMenuBuilder().setCustomId(`select_` + key).setPlaceholder('Selecione a categoria para os tickets').setChannelTypes([ChannelType.GuildCategory]);
+                return interaction.update({ components: [new ActionRowBuilder().addComponents(selectMenu)] });
+            } else if (key === 'staff_role_id') {
+                const selectMenu = new RoleSelectMenuBuilder().setCustomId(`select_` + key).setPlaceholder('Selecione o cargo da equipe');
+                return interaction.update({ components: [new ActionRowBuilder().addComponents(selectMenu)] });
+            }
+
+            // Para outras configs, continua usando modal
+            const tCfg = await getTicketChannelsConfig();
+            const currentValue = tCfg[key];
+            let modal;
+            if (key === 'hours') {
+                modal = new ModalBuilder().setCustomId(`modal_cfg_hours`).setTitle('⏰ Horário de Atendimento');
+                modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('input_hours').setLabel('Ex: Seg a Sex, 9h às 18h').setStyle(TextInputStyle.Short).setValue(currentValue).setRequired(true)));
+            } else if (key === 'inactivity_close') {
+                modal = new ModalBuilder().setCustomId(`modal_cfg_inactivity_close`).setTitle('⏱️ Fechar por Inatividade');
+                modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('input_inactivity').setLabel('Digite A para Ativar ou D para Desativar').setStyle(TextInputStyle.Short).setValue(currentValue ? 'A' : 'D').setRequired(true)));
+            } else if (key === 'ai_enabled') {
+                modal = new ModalBuilder().setCustomId(`modal_cfg_ai_enabled`).setTitle('🤖 IA de Atendimento');
+                modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('input_ai').setLabel('Digite A para Ativar ou D para Desativar').setStyle(TextInputStyle.Short).setValue(currentValue ? 'A' : 'D').setRequired(true)));
+            }
+            if(modal) await interaction.showModal(modal);
+        }
+
+        if (customId === 'btn_open_ticket') {
+            const tCfg = await getTicketChannelsConfig();
+            const category = guild.channels.cache.get(tCfg.category_id);
+            const staffRole = guild.roles.cache.get(tCfg.staff_role_id);
+
+            if (!category || !staffRole) {
+                return interaction.reply({ content: '❌ O sistema de tickets não está configurado corretamente. Peça a um administrador para verificar o painel.', ephemeral: true });
+            }
+
+            const channel = await guild.channels.create({
                 name: `ticket-${interaction.user.username}`,
                 type: ChannelType.GuildText,
-                parent: category ? category.id : null,
+                parent: category.id,
                 permissionOverwrites: [
-                    { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-                    { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }
+                    { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+                    { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+                    { id: staffRole.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] }
                 ]
             });
 
             const embed = new EmbedBuilder()
-                .setTitle('🎫 SUPORTE ABERTO')
-                .setDescription(`Olá ${interaction.user}, aguarde um momento. Nossa equipe já vai te atender.\n\n**Motivo:** ${customId.includes('select') ? 'Selecionado no menu' : 'Botão clicado'}`)
+                .setTitle('✅ TICKET ABERTO')
+                .setDescription(`Olá ${interaction.user}, um membro da nossa equipe de suporte estará com você em breve.\n\nPara fechar o ticket, clique no botão abaixo.`)
                 .setColor(config.cor);
-            
+
             const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('close_ticket').setLabel('Fechar Ticket').setStyle(ButtonStyle.Danger).setEmoji('🔒')
+                new ButtonBuilder().setCustomId('btn_close_ticket').setLabel('Fechar Ticket').setEmoji('🔒').setStyle(ButtonStyle.Danger)
             );
 
-            await channel.send({ embeds: [embed], components: [row] });
-            return interaction.reply({ content: `✅ Ticket aberto em ${channel}`, ephemeral: true });
+            await channel.send({ content: `${interaction.user} ${staffRole}`, embeds: [embed], components: [row] });
+            return interaction.reply({ content: `✅ Seu ticket foi aberto em ${channel}!`, ephemeral: true });
         }
 
-        if (customId === 'close_ticket') {
+        if (customId === 'btn_close_ticket') {
             await interaction.reply('🔒 Fechando ticket em 5 segundos...');
             setTimeout(() => interaction.channel.delete().catch(() => {}), 5000);
         }
 
-	        if (customId.startsWith('buy_')) {
-	            const productId = customId.replace('buy_', '');
-	            const product = await getProduct(productId);
-	
-	            if (!product) return interaction.reply({ content: '❌ Produto não encontrado.', ephemeral: true });
-	
-	            // 1. Checar Estoque
-	            if (product.stock.length === 0) {
-	                return interaction.reply({ content: `❌ O produto **${product.name}** está fora de estoque.`, ephemeral: true });
-	            }
-	
-	            // 2. Simular Criação do Carrinho (Futuramente será um canal)
-	            // Por enquanto, apenas mostra o PIX e simula a entrega.
-	            
-	            const embed = new EmbedBuilder()
-	                .setTitle('🛒 PAGAMENTO PIX')
-	                .setDescription(`Realize o pagamento para receber seu produto.\n\n**Chave PIX:** \`${config.pix}\``)
-	                .setColor(config.cor)
-	                .setImage(`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(config.pix)}`);
-	            
-	            const deliverButton = new ActionRowBuilder().addComponents(
-	                new ButtonBuilder().setCustomId(`deliver_${productId}`).setLabel('Simular Pagamento e Entrega').setStyle(ButtonStyle.Success).setEmoji('✅')
-	            );
-	
-	            return interaction.reply({ embeds: [embed], components: [deliverButton], ephemeral: true });
-	        }
+        if (customId === 'btn_cfg_shop') {
+            return showShopConfigPanel(interaction);
+        }
 
-	        if (customId.startsWith('deliver_')) {
-	            const productId = customId.replace('deliver_', '');
-	            const product = await getProduct(productId);
+        if (customId === 'btn_back_shop') {
+            return showShopConfigPanel(interaction);
+        }
+
+        if (customId === 'shop_show_stats') {
+            return showStatsPanel(interaction);
+        }
+
+        if (customId === 'shop_manage_coupons') {
+            return showCouponManagementPanel(interaction);
+        }
+
+        if (customId === 'shop_manage_ads') {
+            return showAdManagementPanel(interaction);
+        }
+
+        if (customId === 'shop_create_coupon') {
+            const modal = new ModalBuilder().setCustomId('modal_coupon_create').setTitle('🎁 Criar Novo Cupom');
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_code').setLabel('Código do Cupom (ex: PRIMEIRACOMPRA)').setStyle(TextInputStyle.Short).setRequired(true)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_discount').setLabel('Porcentagem de Desconto (ex: 10)').setStyle(TextInputStyle.Short).setRequired(true)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('coupon_limit').setLabel('Limite de Usos (0 para ilimitado)').setStyle(TextInputStyle.Short).setRequired(true))
+            );
+            await interaction.showModal(modal);
+        }
+
+        if (customId === 'shop_create_ad') {
+            const modal = new ModalBuilder().setCustomId('modal_ad_create').setTitle('📢 Agendar Anúncio');
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_time').setLabel('Horário (HH:MM, ex: 14:30)').setStyle(TextInputStyle.Short).setRequired(true)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_channel').setLabel('ID do Canal de Envio').setStyle(TextInputStyle.Short).setRequired(true)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('ad_message').setLabel('Mensagem do Anúncio').setStyle(TextInputStyle.Paragraph).setRequired(true))
+            );
+            await interaction.showModal(modal);
+        }
+
+        if (customId === 'shop_manage_stock') {
+            return showStockManagementPanel(interaction);
+        }
+
+        if (customId.startsWith('select_stock_product')) {
+            const productId = interaction.values[0];
+            const product = await getProduct(productId);
+
+            const embed = new EmbedBuilder()
+                .setTitle(`📦 ESTOQUE DE ${product.name.toUpperCase()}`)
+                .setDescription(`**Total em Estoque:** ${product.stock.length} itens.\n\nSelecione a ação desejada.`)
+                .setColor(config.cor);
+
+            const row = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId(`stock_add_${productId}`).setLabel('Adicionar Itens').setEmoji('➕').setStyle(ButtonStyle.Success),
+                new ButtonBuilder().setCustomId(`stock_remove_one_${productId}`).setLabel('Remover 1 Item').setEmoji('➖').setStyle(ButtonStyle.Danger),
+                new ButtonBuilder().setCustomId(`stock_view_${productId}`).setLabel('Ver Estoque').setEmoji('👀').setStyle(ButtonStyle.Secondary)
+            );
+
+            const backButton = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_back_stock_manage').setLabel('Voltar').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
+            );
+
+            return interaction.update({ embeds: [embed], components: [row, backButton] });
+        }
+
+        if (customId.startsWith('stock_add_')) {
+            const productId = customId.replace('stock_add_', '');
+            const modal = new ModalBuilder().setCustomId('modal_stock_add').setTitle('➕ Adicionar Estoque');
+            modal.addComponents(
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('product_id').setLabel('ID do Produto').setStyle(TextInputStyle.Short).setValue(productId).setRequired(true)),
+                new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('items').setLabel('Itens (Um por linha)').setStyle(TextInputStyle.Paragraph).setRequired(true))
+            );
+            await interaction.showModal(modal);
+        }
+
+        if (customId.startsWith('stock_remove_one_')) {
+            const productId = customId.replace('stock_remove_one_', '');
+            const product = await getProduct(productId);
+
+            if (product.stock.length === 0) {
+                return interaction.reply({ content: '❌ Estoque vazio.', ephemeral: true });
+            }
+
+            product.stock.shift(); // Remove o primeiro item
+            await saveProduct(product);
+
+            return interaction.reply({ content: `✅ Um item removido do estoque de **${product.name}**. Restam: ${product.stock.length}`, ephemeral: true });
+        }
+
+        if (customId.startsWith('stock_view_')) {
+            const productId = customId.replace('stock_view_', '');
+            const product = await getProduct(productId);
+
+            const stockList = product.stock.length > 0 ? product.stock.map((item, index) => `${index + 1}. ${item}`).join('\n').substring(0, 1000) : 'Estoque vazio.';
+
+            const embed = new EmbedBuilder()
+                .setTitle(`👀 VISUALIZAR ESTOQUE DE ${product.name.toUpperCase()}`)
+                .setDescription(`**Total em Estoque:** ${product.stock.length} itens.\n\n\`\`\`\n${stockList}\n\`\`\``)
+                .setColor(config.cor);
+
+            return interaction.reply({ embeds: [embed], ephemeral: true });
+        }
+
+        if (customId === 'btn_back_stock_manage') {
+            return showStockManagementPanel(interaction);
+        }
+
+        if (customId.startsWith('buy_')) {
+            const productId = customId.replace('buy_', '');
+            const product = await getProduct(productId);
 	
-	            if (!product || product.stock.length === 0) {
-	                return interaction.update({ content: '❌ Erro na entrega ou estoque esgotado.', components: [], embeds: [] });
-	            }
+            if (!product) return interaction.reply({ content: '❌ Produto não encontrado.', ephemeral: true });
 	
-	            // 3. Entregar Item e Remover do Estoque
-	            const deliveredItem = product.stock.shift(); // Pega o primeiro item e remove
-	            await saveProduct(product);
+            // 1. Checar Estoque
+            if (product.stock.length === 0) {
+                return interaction.reply({ content: `❌ O produto **${product.name}** está fora de estoque.`, ephemeral: true });
+            }
 	
-	            // 4. Registrar Venda (Para Estatísticas - Fase 2)
-	            await db.push('sales_history', { productId, userId: interaction.user.id, timestamp: Date.now(), price: product.price });
-	
-	            const deliveryEmbed = new EmbedBuilder()
-	                .setTitle('✅ ENTREGA REALIZADA!')
-	                .setDescription(`Obrigado por sua compra! Aqui está o seu item:\n\n\`\`\`\n${deliveredItem}\n\`\`\`\n\n**Estoque restante:** ${product.stock.length}`)
-	                .setColor(ButtonStyle.Success);
-	
-	            return interaction.update({ embeds: [deliveryEmbed], components: [] });
-	        }
+            // 2. Criar Pagamento (PIX)
+            if (!mp) {
+                return interaction.reply({ content: '❌ O Mercado Pago não está configurado. Peça ao administrador para configurar o Access Token.', ephemeral: true });
+            }
+
+            const paymentData = {
+                transaction_amount: parseFloat(product.price),
+                description: `Compra de ${product.name} - ${interaction.user.username}`,
+                payment_method_id: 'pix',
+                payer: {
+                    email: 'test_user_123456@test.com', // Email de teste, idealmente seria o email do usuário
+                },
+                external_reference: `${productId}-${interaction.user.id}-${Date.now()}`,
+            };
+
+            let payment;
+            try {
+                const paymentService = new mercadopago.payments.Payments(mp);
+                payment = await paymentService.create({ body: paymentData });
+            } catch (error) {
+                console.error('Erro ao criar pagamento MP:', error);
+                return interaction.reply({ content: '❌ Erro ao gerar pagamento. Tente novamente mais tarde.', ephemeral: true });
+            }
+
+            const pix_code = payment.point_of_interaction.transaction_data.qr_code;
+            const pix_base64 = payment.point_of_interaction.transaction_data.qr_code_base64;
+            const payment_id = payment.id;
+
+            // 3. Gerar QR Code (URL)
+            const qr_code_url = await qrcode.toDataURL(pix_code);
+
+            const embed = new EmbedBuilder()
+                .setTitle('🛒 PAGAMENTO PIX - MERCADO PAGO')
+                .setDescription(`Realize o pagamento de **R$ ${product.price}** para receber seu produto.\n\n**Copia e Cola:** \`\`\`\n${pix_code}\n\`\`\``)
+                .setColor(config.cor)
+                .setImage(qr_code_url);
+            
+            const checkButton = new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId(`check_mp_${payment_id}`).setLabel('Verificar Pagamento').setStyle(ButtonStyle.Primary).setEmoji('🔍'),
+                new ButtonBuilder().setCustomId(`cancel_mp_${payment_id}`).setLabel('Cancelar Compra').setStyle(ButtonStyle.Danger).setEmoji('❌')
+            );
+
+            return interaction.reply({ embeds: [embed], components: [checkButton], ephemeral: true });
+        }
+
+        if (customId.startsWith('check_mp_')) {
+            const paymentId = customId.replace('check_mp_', '');
+            
+            if (!mp) {
+                return interaction.reply({ content: '❌ O Mercado Pago não está configurado.', ephemeral: true });
+            }
+
+            let payment;
+            try {
+                const paymentService = new mercadopago.payments.Payments(mp);
+                payment = await paymentService.get({ id: paymentId });
+            } catch (error) {
+                console.error('Erro ao verificar pagamento MP:', error);
+                return interaction.reply({ content: '❌ Erro ao verificar pagamento. Tente novamente mais tarde.', ephemeral: true });
+            }
+
+            if (payment.status === 'approved') {
+                // 1. Encontrar o produto pelo external_reference (ou armazenar o ID do produto junto com o payment_id)
+                // Por simplicidade, vamos assumir que o external_reference é o productId-userId-timestamp
+                const externalRef = payment.external_reference;
+                const productId = externalRef.split('-')[0];
+                const product = await getProduct(productId);
+
+                if (!product || product.stock.length === 0) {
+                    return interaction.update({ content: '❌ Erro na entrega ou estoque esgotado.', components: [], embeds: [] });
+                }
+
+                // 2. Entregar Item e Remover do Estoque
+                const deliveredItem = product.stock.shift(); // Pega o primeiro item e remove
+                await saveProduct(product);
+
+                // 3. Registrar Venda (Para Estatísticas)
+                await db.push('sales_history', { productId, userId: interaction.user.id, timestamp: Date.now(), price: product.price });
+
+                const deliveryEmbed = new EmbedBuilder()
+                    .setTitle('✅ PAGAMENTO APROVADO E ENTREGA REALIZADA!')
+                    .setDescription(`Obrigado por sua compra! Aqui está o seu item:\n\n\`\`\`\n${deliveredItem}\n\`\`\`\n\n**Estoque restante:** ${product.stock.length}`)
+                    .setColor(ButtonStyle.Success);
+
+                return interaction.update({ embeds: [deliveryEmbed], components: [] });
+            } else if (payment.status === 'pending') {
+                return interaction.reply({ content: '⏳ Pagamento ainda pendente. Por favor, aguarde a compensação.', ephemeral: true });
+            } else {
+                return interaction.reply({ content: '❌ Pagamento não aprovado ou cancelado.', ephemeral: true });
+            }
+        }
+
+        if (customId.startsWith('cancel_mp_')) {
+            // Apenas remove a mensagem de pagamento para limpar a interface
+            return interaction.update({ content: '❌ Compra cancelada.', embeds: [], components: [] });
+        }
     }
 });
 
